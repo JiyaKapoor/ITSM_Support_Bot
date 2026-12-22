@@ -19,7 +19,8 @@ from src.agent.state import (
     SupportAgentState,
     TicketPayload,
     TroubleshootDecision,
-    TurnEvaluationResult,
+    TurnEvaluationResult, StepDict,
+    pin_unique_facts,
 )
 
 # =============================================================================
@@ -62,13 +63,9 @@ async def db_or_mcp_create_ticket(
     """Persist ticket idempotently to internal Postgres DB or MCP server."""
     return f"TCK-{uuid.uuid4().hex[:6].upper()}"
 
-
-# =============================================================================
-# 3. THE 6 GRAPH NODES
-# =============================================================================
 async def context_hydrator_node(state: SupportAgentState, store: BaseStore) -> dict[str, Any]:
     """Node 1: Hydrates DB SLA priority, open tickets, and cross-session profile facts on Turn 1."""
-    if state.get("active_tickets") is not None:
+    if state.get("user_sla_priority") is not None:
         return {}
 
     sla_priority, open_tickets = await db_get_user_context(state["user_id"])
@@ -76,7 +73,7 @@ async def context_hydrator_node(state: SupportAgentState, store: BaseStore) -> d
     profile_facts = profile_item.value.get("facts", []) if profile_item else []
 
     return {
-        "default_sla_priority": sla_priority,
+        "user_sla_priority": sla_priority,
         "active_tickets": open_tickets,
         "user_profile_facts": profile_facts,
         "failed_attempts_count": state.get("failed_attempts_count", 0),
@@ -97,10 +94,10 @@ async def turn_evaluator_node(state: SupportAgentState) -> dict[str, Any]:
     ).ainvoke([sys_msg] + state["messages"][-2:])
 
     failed_count = state.get("failed_attempts_count", 0)
-    updated_steps: list[dict[str, Any]] = []
+    updated_steps: list[StepDict] = []
 
     if pending and eval_res.last_step_outcome in ("worked", "failed"):
-        updated_steps.append({**pending[-1], "outcome": eval_res.last_step_outcome})
+        updated_steps.append({"step_description": pending[-1]["step_description"], "outcome": eval_res.last_step_outcome})
         if eval_res.last_step_outcome == "failed":
             failed_count += 1
 
@@ -119,7 +116,6 @@ async def turn_evaluator_node(state: SupportAgentState) -> dict[str, Any]:
         "pinned_facts": eval_res.new_pinned_facts,
         "escalation_reason": reason,
     }
-
 
 async def troubleshoot_agent_node(state: SupportAgentState) -> dict[str, Any]:
     """Node 4: Multi-turn clarity gate -> parallel Statuscraft + KB check -> grounded decision."""
@@ -140,7 +136,7 @@ async def troubleshoot_agent_node(state: SupportAgentState) -> dict[str, Any]:
 
     if not clarity.is_clear and clarity.clarifying_question:
         return {"messages": [AIMessage(content=clarity.clarifying_question)]}
-
+# The RAG part and Status craft MCP is yet to be completed (currently hardcoded)
     search_query = clarity.clean_search_query or str(state["messages"][-1].content)
     status_report, (kb_docs, top_score) = await asyncio.gather(
         check_statuscraft(service=clarity.service_name),
@@ -192,37 +188,32 @@ async def hitl_approval_gate_node(state: SupportAgentState) -> dict[str, Any]:
     sys_msg = SystemMessage(
         content=f"""Create a structured support ticket from this conversation.
 Pinned Facts: {state.get('pinned_facts', [])}
-Steps Tried: {state.get('steps_tried', [])}
-Classify the category accurately based on the problem description."""
+Steps Tried: {state.get('steps_tried', [])}"""
     )
     draft: TicketPayload = await llm_fast.with_structured_output(TicketPayload).ainvoke(
         [sys_msg] + state["messages"]
     )
 
-    db_priority = state.get("default_sla_priority", "medium")
-    draft.priority = "urgent" if state.get("user_sentiment") == "angry" else db_priority
+    
+    draft.priority = state.get("user_sla_priority")
     draft.pinned_facts = state.get("pinned_facts", [])
     draft.attempted_steps = state.get("steps_tried", [])
 
     user_decision = interrupt(
         {
             "type": "ticket_approval_request",
-            "escalation_reason": state.get("escalation_reason"),
             "ticket_draft": draft.model_dump(mode="json"),
-            "allowed_actions": ["approve", "edit", "reject"],
+            "allowed_actions": ["approve","reject"],
         }
     )
+    user_approved=user_decision.get("approved")
 
-    if isinstance(user_decision, dict) and user_decision.get("approved"):
-        raw_edits = user_decision.get("edits") or {}
-        allowed_keys = {"summary", "detailed_description", "category", "affected_service"}
-        sanitized_edits = {k: v for k, v in raw_edits.items() if k in allowed_keys and v}
-        try:
-            final_ticket = TicketPayload(**{**draft.model_dump(), **sanitized_edits})
-        except ValidationError:
-            final_ticket = draft
+    if user_approved:
+        return {
+            "pending_ticket":draft,
+            "approval_status":"approved",
+        }
 
-        return {"pending_ticket": final_ticket, "approval_status": "approved"}
 
     return {
         "pending_ticket": None,
@@ -236,3 +227,43 @@ Classify the category accurately based on the problem description."""
 
 
 async def ticket_executor_node(state: SupportAgentState, store: BaseStore) -> dict[str, Any]:
+    """Node 6: Idempotently persist approved ticket to DB/MCP and merge pinned_facts into store."""
+    if state.get("approval_status") != "approved":
+        raise ValueError("ticket_executor_node requires approval_status == 'approved'.")
+
+
+    pending_ticket = state.get("pending_ticket")
+    if pending_ticket is None:
+        raise ValueError("ticket_executor_node requires pending_ticket in state.")
+
+    ticket = (
+        pending_ticket
+        if isinstance(pending_ticket, TicketPayload)
+        else TicketPayload.model_validate(pending_ticket)
+    )
+    payload = {
+        **ticket.model_dump(mode="json"),
+        "escalation_reason": state.get("escalation_reason"),
+    }
+
+    ticket_id = await db_or_mcp_create_ticket(
+        user_id=state["user_id"],
+        thread_id=state["thread_id"],
+        idempotency_key=state["idempotency_key"],
+        payload=payload,
+    )
+
+    user_id = state["user_id"]
+    profile_item = await store.aget(("users", user_id), "profile")
+    existing_facts = profile_item.value.get("facts", []) if profile_item else []
+    merged_facts = pin_unique_facts(existing_facts, state.get("pinned_facts", []))
+    await store.aput(("users", user_id), "profile", {"facts": merged_facts})
+
+    return {
+        "created_ticket_id": ticket_id,
+        "user_profile_facts": merged_facts,
+        "pending_ticket": None,
+        "messages": [
+            AIMessage(content=f"Your support ticket **{ticket_id}** has been created.")
+        ],
+    }
