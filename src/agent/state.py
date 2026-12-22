@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Any, Literal, Optional
+from typing import Annotated, Any, Literal, Optional, TypedDict
 
 from langgraph.graph import MessagesState
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic.json_schema import SkipJsonSchema
 
-SlaPriority = Literal["low", "medium", "high", "urgent"]
+SlaPriority = Literal["P1", "p2", "P3", "P4"]
 UserSentiment = Literal["neutral", "frustrated", "angry"]
 EscalationReason = Literal[
     "lacks_data",
@@ -34,15 +34,28 @@ def pin_unique_facts(existing: list[str] | None, new: list[str] | None,) -> list
     return result
 
 
+class StepDict(TypedDict):
+    """Typed dictionary representation of a troubleshooting step in state."""
+
+    step_description: str
+    outcome: StepOutcome
+
+
 def upsert_steps(
-    existing: list[dict[str, Any]] | None,
-    new: list[dict[str, Any]] | None,
-) -> list[dict[str, Any]]:
+    existing: list[StepDict] | list[dict[str, Any]] | None,
+    new: list[StepDict] | list[dict[str, Any]] | None,
+) -> list[StepDict]:
     """Upsert troubleshooting steps by canonical step_description."""
-    result: list[dict[str, Any]] = [dict(step) for step in (existing or [])]
+    result: list[StepDict] = [
+        {
+            "step_description": str(step.get("step_description", "")),
+            "outcome": step.get("outcome", "pending"),
+        }
+        for step in (existing or [])
+    ]
     index_by_key: dict[str, int] = {}
     for idx, step in enumerate(result):
-        desc = str(step.get("step_description", "")).strip().lower()
+        desc = step["step_description"].strip().lower()
         if desc:
             index_by_key[desc] = idx
 
@@ -55,16 +68,17 @@ def upsert_steps(
         desc = str(step.get("step_description", "")).strip()
         if not desc:
             continue
-        canonical = {
+        outcome: StepOutcome = step.get("outcome", "pending")
+        canonical: StepDict = {
             "step_description": desc,
-            "outcome": step.get("outcome", "pending"),
+            "outcome": outcome,
         }
         key = desc.lower()
         if key in index_by_key:
-            existing_desc = str(result[index_by_key[key]]["step_description"])
+            existing_desc = result[index_by_key[key]]["step_description"]
             result[index_by_key[key]] = {
                 "step_description": existing_desc,
-                "outcome": canonical["outcome"],
+                "outcome": outcome,
             }
         else:
             index_by_key[key] = len(result)
@@ -94,7 +108,7 @@ class TicketPayload(BaseModel):
     priority: SkipJsonSchema[SlaPriority] 
     affected_service: SkipJsonSchema[str] 
     pinned_facts: SkipJsonSchema[list[str]] 
-    attempted_steps: SkipJsonSchema[list[dict[str, Any]]]
+    attempted_steps: SkipJsonSchema[list[StepDict]]
 
 
 class TurnEvaluationResult(BaseModel):
@@ -148,6 +162,7 @@ class ClaritySchema(BaseModel):
             "feature and symptom. False ONLY if critical diagnostic info is still missing."
         )
     )
+    
     clarifying_question: Optional[str] = Field(
         default=None,
         description="If is_clear is False, ask 1-2 short, targeted diagnostic questions. Otherwise null.",
@@ -189,11 +204,11 @@ class SupportAgentState(MessagesState):
     user_id: str
     thread_id: str
     idempotency_key: str
-    default_sla_priority: SlaPriority
+    user_sla_priority: SlaPriority
     user_profile_facts: list[str]
     active_tickets: list[dict[str, Any]]
     pinned_facts: Annotated[list[str], pin_unique_facts]
-    steps_tried: Annotated[list[dict[str, Any]], upsert_steps]
+    steps_tried: Annotated[list[StepDict], upsert_steps]
     retrieval_confidence: float
     failed_attempts_count: int
     user_sentiment: UserSentiment
