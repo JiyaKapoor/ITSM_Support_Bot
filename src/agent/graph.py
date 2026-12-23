@@ -267,3 +267,9 @@ async def ticket_executor_node(state: SupportAgentState, store: BaseStore) -> di
             AIMessage(content=f"Your support ticket **{ticket_id}** has been created.")
         ],
     }
+#FEW THINGS TO TAKE CARE OF:
+# 1. Add MCP calls for ticket management.
+# 2. Add RAG implementation.
+# 3. Offload tool call results (somewhere) to avoid context bloat 
+# 4. how to handle auth in MCP
+# 5. Evals and observability 
