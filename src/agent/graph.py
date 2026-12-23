@@ -273,3 +273,4 @@ async def ticket_executor_node(state: SupportAgentState, store: BaseStore) -> di
 # 3. Offload tool call results (somewhere) to avoid context bloat 
 # 4. how to handle auth in MCP
 # 5. Evals and observability 
+# 6. How to extend this system to accept images

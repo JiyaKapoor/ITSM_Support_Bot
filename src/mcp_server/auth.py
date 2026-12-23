@@ -13,10 +13,18 @@ from __future__ import annotations
 import os
 from pathlib import Path
 from typing import Any
-
+import asyncio
 import jwt
 from mcp.server.auth.provider import AccessToken, TokenVerifier
 
+from dotenv import load_dotenv
+load_dotenv()
+audience = os.environ.get(
+    "MCP_RESOURCE_SERVER_URL"    
+).strip()
+ISSUER = os.environ["KEYCLOAK_REALM_URL"]
+RESOURCE = os.environ["MCP_RESOURCE_URL"]
+jwks = jwt.PyJWKClient(f"{ISSUER}/protocol/openid-connect/certs")#Keycloak signs tokens with its private key and publishes the matching public keys at this URL.
 
 def _extract_scopes(payload: dict[str, Any]) -> list[str]:
     raw_scope = payload.get("scope")
@@ -36,26 +44,14 @@ class RS256TokenVerifier(TokenVerifier):
     async def verify_token(self, token: str) -> AccessToken | None:
         """Verify RS256 JWT and return AccessToken or None (never logs tokens)."""
         if not token:
-            return None
-
-        public_key_pem = os.environ.get("MCP_JWT_PUBLIC_KEY", "").strip()
-        issuer = os.environ.get("MCP_JWT_ISSUER", "").strip()
-        audience = os.environ.get("MCP_RESOURCE_SERVER_URL").strip()
+            return None  
 
         try:
-            payload = jwt.decode(
-                token,
-                public_key_pem,
-                algorithms=["RS256"],
-                issuer=issuer,
-                audience=audience,
-                options={
-                    "require": ["iss", "aud", "sub", "exp", "iat"],
-                    "verify_signature": True,
-                    "verify_exp": True,
-                    "verify_iss": True,
-                    "verify_aud": True,
-                },
+           key = await asyncio.to_thread(jwks.get_signing_key_from_jwt, token)
+           payload = jwt.decode(
+                token, key.key, algorithms=["RS256"],
+                issuer=ISSUER, audience=RESOURCE,
+                options={"require": ["iss", "aud", "sub", "exp", "iat"]},
             )
         except jwt.InvalidTokenError:
             return None
