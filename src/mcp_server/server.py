@@ -44,27 +44,18 @@ def create_mcp_server(
         owned_repo = PostgresTicketRepository.from_env()
         active_repo = owned_repo
 
-    @asynccontextmanager
-    async def lifespan(_server: MCPServer[Any]) -> AsyncIterator[None]:
-        if owned_repo is not None:
-            await owned_repo.open()
-        try:
-            yield
-        finally:
-            if owned_repo is not None:
-                await owned_repo.close()
+   
 
     server = MCPServer(
         name="ITSM Ticket Server",
         instructions="Provides idempotent ITSM ticket creation via insert_ticket.",
         token_verifier=token_verifier,
         auth=AuthSettings(
-            issuer_url=AnyHttpUrl(issuer_url),
-            resource_server_url=AnyHttpUrl(resource_server_url),
-            required_scopes=["itsm:access"],
-            validate_token_resource=True,
-        ),
-        lifespan=lifespan,
+            issuer_url=AnyHttpUrl(issuer_url),#Informs where to get the token from, here it will be one of our backend end point 
+            resource_server_url=AnyHttpUrl(resource_server_url), # This is the url of the MCP server 
+            required_scopes=["itsm:access"],# It checks if the incoming token has all the required scopes 
+            validate_token_resource=True,   #checks if the incoming token is for this mcp server by matching AccessToken.resource=resource_Server
+        )
     )
 
     @server.tool()

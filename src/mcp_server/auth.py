@@ -39,19 +39,8 @@ class RS256TokenVerifier(TokenVerifier):
             return None
 
         public_key_pem = os.environ.get("MCP_JWT_PUBLIC_KEY", "").strip()
-        if not public_key_pem:
-            key_path = os.environ.get("MCP_JWT_PUBLIC_KEY_PATH", "").strip()
-            if key_path:
-                public_key_pem = Path(key_path).read_text(encoding="utf-8")
-
         issuer = os.environ.get("MCP_JWT_ISSUER", "").strip()
-        audience = os.environ.get(
-            "MCP_RESOURCE_SERVER_URL",
-            os.environ.get("MCP_JWT_AUDIENCE", ""),
-        ).strip()
-
-        if not public_key_pem or not issuer or not audience:
-            return None
+        audience = os.environ.get("MCP_RESOURCE_SERVER_URL").strip()
 
         try:
             payload = jwt.decode(
