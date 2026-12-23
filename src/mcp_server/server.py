@@ -12,7 +12,7 @@ MVP Authorization Shortcut:
 from __future__ import annotations
 
 import os
-
+from src.agent.state import StepDict
 from mcp.server import MCPServer
 from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.auth.provider import TokenVerifier
@@ -22,7 +22,7 @@ from pydantic import AnyHttpUrl
 
 from src.mcp_server.auth import RS256TokenVerifier
 from src.mcp_server.db import PostgresTicketRepository, TicketPriority, TicketRepository
-
+#To make this production ready, the db connection should be taken from a connection pool rather than opening a new connection for every request
 
 def create_mcp_server(
     *,
@@ -48,29 +48,30 @@ def create_mcp_server(
 
     @server.tool()
     async def insert_ticket(
-        title: str,
-        description: str,
+        *,        
+        summary: str,
         priority: TicketPriority,
         request_id: str,
+        created_by: str,
+        affected_service: str,     
+        pinned_facts: list[str],
+        attempted_steps: list[StepDict], 
     ) -> str:
         """Create an ITSM support ticket idempotently and return its ticket ID."""
         access_token = get_access_token()
         if access_token is None or "tickets:create" not in access_token.scopes:
             raise ToolError("Insufficient scope: 'tickets:create' is required.")
 
-        created_by = access_token.subject or access_token.client_id
-        if not created_by:
-            raise ToolError("Authenticated token is missing subject ('sub').")
-
-        if not title.strip() or not description.strip() or not request_id.strip():
-            raise ToolError("title, description, and request_id must be non-empty.")
+        created_by = access_token.subject or access_token.client_id       
 
         return await active_repo.insert_ticket(
-            title=title.strip(),
-            description=description.strip(),
+            summary=summary.strip(),            
             priority=priority,
             request_id=request_id.strip(),
             created_by=created_by,
+            affected_service=affected_service,
+            pinned_facts=pinned_facts,
+            attempted_steps=attempted_steps,
         )
 
     return server

@@ -6,7 +6,7 @@ import os
 import uuid
 from typing import Literal, Protocol
 import psycopg
-
+from  src.agent.state import StepDict
 TicketPriority = Literal["P1", "P2", "P3", "P4"]
 
 _INSERT_TICKET_SQL = """
@@ -29,11 +29,14 @@ class TicketRepository(Protocol):
     async def insert_ticket(
         self,
         *,
-        title: str,
-        description: str,
+        summary: str,
         priority: TicketPriority,
         request_id: str,
         created_by: str,
+        affected_service: str,     
+        pinned_facts: list[str],
+        attempted_steps: list[StepDict],   
+        
     ) -> str: ...
 
 
@@ -43,11 +46,13 @@ class PostgresTicketRepository:
     async def insert_ticket(
         self,
         *,
-        title: str,
-        description: str,
+        summary: str,
         priority: TicketPriority,
         request_id: str,
         created_by: str,
+        affected_service: str,     
+        pinned_facts: list[str],
+        attempted_steps: list[StepDict], 
     ) -> str:
         """Open a Postgres connection, insert idempotently, and return the ticket ID."""
         dsn = os.environ.get("ITSM_DB_DSN", "").strip()
@@ -61,10 +66,12 @@ class PostgresTicketRepository:
                     _INSERT_TICKET_SQL,
                     (
                         new_id,
-                        request_id,
-                        title,
-                        description,
+                        request_id,                        
+                        summary,
                         priority,
+                        affected_service,
+                        pinned_facts,
+                        attempted_steps,
                         created_by,
                         request_id,
                     ),

@@ -106,7 +106,7 @@ class TicketPayload(BaseModel):
         description="Concise one-line summary of the user's issue for the support ticket.",
     ) 
     priority: SkipJsonSchema[SlaPriority] 
-    affected_service: SkipJsonSchema[str] 
+    affected_service: str =Field(description="Populate the affected service from the conversation.") 
     pinned_facts: SkipJsonSchema[list[str]] 
     attempted_steps: SkipJsonSchema[list[StepDict]]
 
