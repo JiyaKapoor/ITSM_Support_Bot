@@ -12,9 +12,6 @@ MVP Authorization Shortcut:
 from __future__ import annotations
 
 import os
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
-from typing import Any
 
 from mcp.server import MCPServer
 from mcp.server.auth.middleware.auth_context import get_access_token
@@ -35,16 +32,7 @@ def create_mcp_server(
     repository: TicketRepository | None = None,
 ) -> MCPServer:
     """Create and configure the ITSM MCPServer with exactly one tool: insert_ticket."""
-    owned_repo: PostgresTicketRepository | None = None
-    active_repo: TicketRepository
-
-    if repository is not None:
-        active_repo = repository
-    else:
-        owned_repo = PostgresTicketRepository.from_env()
-        active_repo = owned_repo
-
-   
+    active_repo: TicketRepository = repository or PostgresTicketRepository()
 
     server = MCPServer(
         name="ITSM Ticket Server",
@@ -64,8 +52,8 @@ def create_mcp_server(
         description: str,
         priority: TicketPriority,
         request_id: str,
-    ) -> dict[str, Any]:
-        """Create an ITSM support ticket idempotently using application-supplied request_id."""
+    ) -> str:
+        """Create an ITSM support ticket idempotently and return its ticket ID."""
         access_token = get_access_token()
         if access_token is None or "tickets:create" not in access_token.scopes:
             raise ToolError("Insufficient scope: 'tickets:create' is required.")
@@ -77,23 +65,13 @@ def create_mcp_server(
         if not title.strip() or not description.strip() or not request_id.strip():
             raise ToolError("title, description, and request_id must be non-empty.")
 
-        record = await active_repo.insert_ticket(
+        return await active_repo.insert_ticket(
             title=title.strip(),
             description=description.strip(),
             priority=priority,
             request_id=request_id.strip(),
             created_by=created_by,
         )
-        return {
-            "id": record.id,
-            "request_id": record.request_id,
-            "title": record.title,
-            "description": record.description,
-            "priority": record.priority,
-            "created_by": record.created_by,
-            "created_at": record.created_at,
-            "created": record.created,
-        }
 
     return server
 

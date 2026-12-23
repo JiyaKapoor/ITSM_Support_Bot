@@ -22,7 +22,7 @@ from mcp.client.streamable_http import streamable_http_client
 from mcp.server.transport_security import TransportSecuritySettings
 
 from src.mcp_server.auth import RS256TokenVerifier
-from src.mcp_server.db import TicketPriority, TicketRecord
+from src.mcp_server.db import TicketPriority
 from src.mcp_server.server import create_mcp_server
 
 ISSUER = "https://support-desk.internal"
@@ -76,7 +76,7 @@ def _mint_jwt(
 class InMemoryTicketRepository:
     """In-memory stand-in for PostgresTicketRepository enforcing request_id uniqueness."""
 
-    rows: dict[str, TicketRecord]
+    rows: dict[str, dict[str, str]]
 
     def __init__(self) -> None:
         self.rows = {}
@@ -89,31 +89,20 @@ class InMemoryTicketRepository:
         priority: TicketPriority,
         request_id: str,
         created_by: str,
-    ) -> TicketRecord:
+    ) -> str:
         existing = self.rows.get(request_id)
         if existing is not None:
-            return TicketRecord(
-                id=existing.id,
-                request_id=existing.request_id,
-                title=existing.title,
-                description=existing.description,
-                priority=existing.priority,
-                created_by=existing.created_by,
-                created_at=existing.created_at,
-                created=False,
-            )
-        record = TicketRecord(
-            id=f"TCK-{uuid.uuid4().hex[:10].upper()}",
-            request_id=request_id,
-            title=title,
-            description=description,
-            priority=priority,
-            created_by=created_by,
-            created_at="2026-12-23T00:00:00+00:00",
-            created=True,
-        )
-        self.rows[request_id] = record
-        return record
+            return existing["id"]
+        ticket_id = f"TCK-{uuid.uuid4().hex[:10].upper()}"
+        self.rows[request_id] = {
+            "id": ticket_id,
+            "request_id": request_id,
+            "title": title,
+            "description": description,
+            "priority": priority,
+            "created_by": created_by,
+        }
+        return ticket_id
 
 
 async def _start_test_server():
@@ -291,11 +280,11 @@ def test_http_valid_token_tool_scope_and_idempotency() -> None:
                             },
                         )
                         assert not res1.is_error
-                        data1 = json.loads(res1.content[0].text)
-                        assert data1["created"] is True
-                        assert data1["created_by"] == "agent-user-42"
+                        ticket_id_1 = res1.content[0].text
+                        assert ticket_id_1.startswith("TCK-")
+                        assert repo.rows["req-100"]["created_by"] == "agent-user-42"
 
-                        # Retry with same request_id returns existing ticket
+                        # Retry with same request_id returns existing ticket ID
                         res2 = await session.call_tool(
                             "insert_ticket",
                             {
@@ -306,9 +295,8 @@ def test_http_valid_token_tool_scope_and_idempotency() -> None:
                             },
                         )
                         assert not res2.is_error
-                        data2 = json.loads(res2.content[0].text)
-                        assert data2["created"] is False
-                        assert data2["id"] == data1["id"]
+                        ticket_id_2 = res2.content[0].text
+                        assert ticket_id_2 == ticket_id_1
                         assert len(repo.rows) == 1
 
             # 2. Token with itsm:access but missing tickets:create -> tool error
