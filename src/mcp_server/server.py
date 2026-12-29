@@ -79,9 +79,9 @@ def main() -> None:
     """Run the ITSM MCP server over Streamable HTTP transport."""
     host = os.environ.get("MCP_HOST", "127.0.0.1")
     port = int(os.environ.get("MCP_PORT", "8000"))
-    issuer_url = os.environ["MCP_JWT_ISSUER"]
+    issuer_url = os.environ["KEYCLOAK_REALM_URL"]
     resource_server_url = os.environ.get(
-        "MCP_RESOURCE_SERVER_URL",
+        "MCP_RESOURCE_URL",
         f"http://{host}:{port}/mcp",
     )
 

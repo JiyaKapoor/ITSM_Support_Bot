@@ -114,7 +114,7 @@ async def _start_test_server():
     repo = InMemoryTicketRepository()
     os.environ["MCP_JWT_PUBLIC_KEY"] = public_pem
     os.environ["MCP_JWT_ISSUER"] = ISSUER
-    os.environ["MCP_RESOURCE_SERVER_URL"] = resource_url
+    os.environ["MCP_RESOURCE_URL"] = resource_url
     verifier = RS256TokenVerifier()
     mcp_server = create_mcp_server(
         token_verifier=verifier,

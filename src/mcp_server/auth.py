@@ -20,7 +20,7 @@ from mcp.server.auth.provider import AccessToken, TokenVerifier
 from dotenv import load_dotenv
 load_dotenv()
 audience = os.environ.get(
-    "MCP_RESOURCE_SERVER_URL"    
+    "MCP_RESOURCE_URL"    
 ).strip()
 ISSUER = os.environ["KEYCLOAK_REALM_URL"]
 RESOURCE = os.environ["MCP_RESOURCE_URL"]

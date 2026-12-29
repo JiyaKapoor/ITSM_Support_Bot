@@ -1,0 +1,31 @@
+# MCP server and client
+mcp==2.3.0
+httpx2==2.18.4
+httpx==0.29.0
+pydantic==2.14.4
+python-dotenv==1.2.5
+
+# Token verification
+PyJWT[crypto]==2.15.1
+
+# Database
+psycopg[binary]==3.3.11
+psycopg-pool==3.3.4
+
+# Support desk backend (Keycloak login)
+Flask==3.1.3
+Flask-Session==0.8.0
+cachelib==0.17.2
+Authlib==1.10.0
+requests==2.34.2
+
+# LangGraph / LangChain agent
+langchain==1.3.6
+langchain-core==1.4.8
+langchain-openai==1.3.3
+langgraph==1.2.4
+
+# Testing
+pytest==9.2.0
+uvicorn==0.43.0
+cryptography==46.0.7
