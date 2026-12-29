@@ -8,18 +8,14 @@ from typing import Literal, Protocol
 import psycopg
 from  src.agent.state import StepDict
 TicketPriority = Literal["P1", "P2", "P3", "P4"]
+from psycopg.types.json import Jsonb
 
 _INSERT_TICKET_SQL = """
-WITH inserted AS (
-    INSERT INTO mcp_tickets (id, request_id, title, description, priority, created_by)
-    VALUES (%s, %s, %s, %s, %s, %s)
-    ON CONFLICT (request_id) DO NOTHING
-    RETURNING id
-)
-SELECT id FROM inserted
-UNION ALL
-SELECT id FROM mcp_tickets WHERE request_id = %s
-LIMIT 1;
+INSERT INTO mcp_tickets
+  (id,created_by, summary, priority,
+   affected_service, pinned_facts, attempted_steps)
+VALUES (%s, %s, %s, %s, %s, %s, %s)
+ON CONFLICT (created_by, request_id) DO NOTHING
 """
 
 
@@ -48,7 +44,6 @@ class PostgresTicketRepository:
         *,
         summary: str,
         priority: TicketPriority,
-        request_id: str,
         created_by: str,
         affected_service: str,     
         pinned_facts: list[str],
@@ -66,14 +61,12 @@ class PostgresTicketRepository:
                     _INSERT_TICKET_SQL,
                     (
                         new_id,
-                        request_id,                        
+                        created_by,                        
                         summary,
                         priority,
                         affected_service,
                         pinned_facts,
-                        attempted_steps,
-                        created_by,
-                        request_id,
+                        attempted_steps,                        
                     ),
                 )
                 row = await cur.fetchone()

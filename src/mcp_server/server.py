@@ -29,10 +29,8 @@ def create_mcp_server(
     token_verifier: TokenVerifier,
     issuer_url: str,
     resource_server_url: str,
-    repository: TicketRepository | None = None,
 ) -> MCPServer:
     """Create and configure the ITSM MCPServer with exactly one tool: insert_ticket."""
-    active_repo: TicketRepository = repository or PostgresTicketRepository()
 
     server = MCPServer(
         name="ITSM Ticket Server",
@@ -51,7 +49,6 @@ def create_mcp_server(
         *,        
         summary: str,
         priority: TicketPriority,
-        request_id: str,
         created_by: str,
         affected_service: str,     
         pinned_facts: list[str],
@@ -64,10 +61,9 @@ def create_mcp_server(
 
         created_by = access_token.subject or access_token.client_id       
 
-        return await active_repo.insert_ticket(
+        return await PostgresTicketRepository.insert_ticket(
             summary=summary.strip(),            
-            priority=priority,
-            request_id=request_id.strip(),
+            priority=priority,           
             created_by=created_by,
             affected_service=affected_service,
             pinned_facts=pinned_facts,
