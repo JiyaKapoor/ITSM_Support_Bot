@@ -280,7 +280,6 @@ async def ticket_executor_node(state: SupportAgentState, store: BaseStore) -> di
     }
 
     ticket_id = await db_or_mcp_create_ticket(
-        user_id=state["user_id"],
         idempotency_key=state["idempotency_key"],
         payload=payload,
     )
