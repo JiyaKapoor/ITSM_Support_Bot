@@ -25,8 +25,8 @@ def get_token() -> str:
             "grant_type": "password",
             "client_id": "supportdesk",
             "client_secret": os.environ["KEYCLOAK_CLIENT_SECRET"],
-            "username": os.environ["TEST_USERNAME"],
-            "password": os.environ["TEST_PASSWORD"],
+            "username": "jiya@123",
+            "password": "jiya@123",
             "scope": "openid itsm:access tickets:create",
         },
     )
@@ -47,10 +47,12 @@ async def main() -> None:
     print("scope:", claims.get("scope"))
 
     ticket = {
-        "title": "VPN down",
-        "description": "Cannot connect since morning",
+        "summary": "My VPN is down since morning",        
         "priority": "P3",
-        "request_id": str(uuid.uuid4()),
+        "affected_service":"VPN",
+        "pinned_facts":[],
+        "attempted_steps":[],
+        "idempotency_key": str(uuid.uuid4()),
     }
 
     async with httpx2.AsyncClient(headers={"Authorization": f"Bearer {token}"}) as http:

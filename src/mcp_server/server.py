@@ -10,7 +10,9 @@ MVP Authorization Shortcut:
 """
 
 from __future__ import annotations
-
+import asyncio
+import sys
+import anyio
 import os
 from src.agent.state import StepDict
 from mcp.server import MCPServer
@@ -49,7 +51,6 @@ def create_mcp_server(
         *,        
         summary: str,
         priority: TicketPriority,
-        created_by: str,
         affected_service: str,     
         pinned_facts: list[str],
         attempted_steps: list[StepDict], 
@@ -61,8 +62,8 @@ def create_mcp_server(
             raise ToolError("Insufficient scope: 'tickets:create' is required.")
 
         created_by = access_token.subject or access_token.client_id       
-
-        return await PostgresTicketRepository.insert_ticket(
+        active_repo=PostgresTicketRepository()
+        return await active_repo.insert_ticket(
             summary=summary.strip(),            
             priority=priority,           
             created_by=created_by,
@@ -91,7 +92,12 @@ def main() -> None:
         issuer_url=issuer_url,
         resource_server_url=resource_server_url,
     )
-    server.run(transport="streamable-http", host=host, port=port)
+    options = {"loop_factory": asyncio.SelectorEventLoop} if sys.platform == "win32" else {}
+
+    anyio.run(
+        lambda: server.run_streamable_http_async(host=host, port=port),
+        backend_options=options,
+    )
 
 
 if __name__ == "__main__":

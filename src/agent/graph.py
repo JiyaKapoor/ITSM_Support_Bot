@@ -23,9 +23,6 @@ from src.agent.state import (
     pin_unique_facts,
 )
 
-# =============================================================================
-# 1. MODELS & BUILT-IN SUMMARIZATION MIDDLEWARE
-# =============================================================================
 llm_fast = ChatOpenAI(model="gpt-4o-mini", temperature=0)
 llm_main = ChatOpenAI(model="gpt-4o", temperature=0.1)
 
@@ -35,10 +32,6 @@ summarizer = SummarizationMiddleware(
     keep=("messages", 6),
 )
 
-
-# =============================================================================
-# 2. EXTERNAL SERVICE HOOKS
-# =============================================================================
 async def db_get_user_context(user_id: str) -> tuple[str, list[dict[str, Any]]]:
     """Fetch SLA priority tier and open tickets from internal company Postgres DB."""
     return "high", []

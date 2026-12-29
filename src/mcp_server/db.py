@@ -9,12 +9,14 @@ import psycopg
 from  src.agent.state import StepDict
 TicketPriority = Literal["P1", "P2", "P3", "P4"]
 from psycopg.types.json import Jsonb
-
+_SELECT_SQL = """
+SELECT id FROM tickets WHERE created_by = %s AND idempotency_key = %s
+"""
 _INSERT_TICKET_SQL = """
 INSERT INTO tickets
   (id,idempotency_key,created_by, summary, priority,
    affected_service, pinned_facts, attempted_steps)
-VALUES (%s, %s, %s, %s, %s, %s, %s)
+VALUES (%s, %s, %s, %s, %s, %s, %s,%s)
 ON CONFLICT (created_by, idempotency_key) DO NOTHING
 """
 
@@ -72,6 +74,7 @@ class PostgresTicketRepository:
                                            
                     ),
                 )
+                await cur.execute(_SELECT_SQL, (created_by, idempotency_key))
                 row = await cur.fetchone()
         if row is None:
             raise RuntimeError("Failed to insert or retrieve ticket.")
