@@ -53,6 +53,7 @@ def create_mcp_server(
         affected_service: str,     
         pinned_facts: list[str],
         attempted_steps: list[StepDict], 
+        idempotency_key:str
     ) -> str:
         """Create an ITSM support ticket idempotently and return its ticket ID."""
         access_token = get_access_token()
@@ -68,6 +69,7 @@ def create_mcp_server(
             affected_service=affected_service,
             pinned_facts=pinned_facts,
             attempted_steps=attempted_steps,
+            idempotency_key=idempotency_key,
         )
 
     return server

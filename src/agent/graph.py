@@ -54,14 +54,46 @@ async def search_indexed_kb(query: str) -> tuple[str, float]:
     return "No matching troubleshooting articles found.", 0.30
 
 
+import os
+from contextvars import ContextVar
+from typing import Any
+
+import httpx2
+from mcp import Client
+from mcp.client.streamable_http import streamable_http_client
+
+# set by your web handler: login_token.set(session["token"]["access_token"])
+login_token: ContextVar[str] = ContextVar("login_token") 
+
+
 async def db_or_mcp_create_ticket(
-    user_id: str,
-    thread_id: str,
     idempotency_key: str,
     payload: dict[str, Any],
 ) -> str:
-    """Persist ticket idempotently to internal Postgres DB or MCP server."""
-    return f"TCK-{uuid.uuid4().hex[:6].upper()}"
+    """Create the ticket through the MCP server and return its ID."""
+    token = login_token.get(None)
+    if not token:
+        raise RuntimeError("No login token. The user must log in again.")
+
+    args = {
+        "summary": payload["summary"],
+        "priority": payload["priority"],
+        "affected_service": payload["affected_service"],
+        "pinned_facts": payload["pinned_facts"],
+        "attempted_steps": payload["attempted_steps"],
+        "request_id": idempotency_key,
+    }
+
+    async with httpx2.AsyncClient(
+        headers={"Authorization": f"Bearer {token}"}, timeout=30
+    ) as http:
+        transport = streamable_http_client(os.environ["MCP_RESOURCE_URL"], http_client=http)
+        async with Client(transport) as client:
+            result = await client.call_tool("insert_ticket", args)
+
+    if result.is_error:
+        raise RuntimeError(f"Ticket creation failed: {result.content[0].text}")
+    return result.content[0].text
 
 async def context_hydrator_node(state: SupportAgentState, store: BaseStore) -> dict[str, Any]:
     """Node 1: Hydrates DB SLA priority, open tickets, and cross-session profile facts on Turn 1."""
@@ -212,6 +244,7 @@ Steps Tried: {state.get('steps_tried', [])}"""
         return {
             "pending_ticket":draft,
             "approval_status":"approved",
+            "idempotency_key":str(uuid.uuid4()),
         }
 
 
@@ -248,7 +281,6 @@ async def ticket_executor_node(state: SupportAgentState, store: BaseStore) -> di
 
     ticket_id = await db_or_mcp_create_ticket(
         user_id=state["user_id"],
-        thread_id=state["thread_id"],
         idempotency_key=state["idempotency_key"],
         payload=payload,
     )
@@ -263,9 +295,11 @@ async def ticket_executor_node(state: SupportAgentState, store: BaseStore) -> di
         "created_ticket_id": ticket_id,
         "user_profile_facts": merged_facts,
         "pending_ticket": None,
+        "idempotency_key":None, # new idempotency key for new draft, idempotency key is used to prevent duplicate tickets on retry
         "messages": [
             AIMessage(content=f"Your support ticket **{ticket_id}** has been created.")
         ],
+        
     }
 #FEW THINGS TO TAKE CARE OF:
 # 1. Add MCP calls for ticket management.

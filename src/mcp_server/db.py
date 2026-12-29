@@ -11,11 +11,11 @@ TicketPriority = Literal["P1", "P2", "P3", "P4"]
 from psycopg.types.json import Jsonb
 
 _INSERT_TICKET_SQL = """
-INSERT INTO mcp_tickets
-  (id,created_by, summary, priority,
+INSERT INTO tickets
+  (id,idempotency_key,created_by, summary, priority,
    affected_service, pinned_facts, attempted_steps)
 VALUES (%s, %s, %s, %s, %s, %s, %s)
-ON CONFLICT (created_by, request_id) DO NOTHING
+ON CONFLICT (created_by, idempotency_key) DO NOTHING
 """
 
 
@@ -48,6 +48,7 @@ class PostgresTicketRepository:
         affected_service: str,     
         pinned_facts: list[str],
         attempted_steps: list[StepDict], 
+        idempotency_key:str,
     ) -> str:
         """Open a Postgres connection, insert idempotently, and return the ticket ID."""
         dsn = os.environ.get("ITSM_DB_DSN", "").strip()
@@ -61,12 +62,14 @@ class PostgresTicketRepository:
                     _INSERT_TICKET_SQL,
                     (
                         new_id,
+                        idempotency_key,
                         created_by,                        
                         summary,
                         priority,
                         affected_service,
                         pinned_facts,
-                        attempted_steps,                        
+                        attempted_steps,  
+                                           
                     ),
                 )
                 row = await cur.fetchone()
