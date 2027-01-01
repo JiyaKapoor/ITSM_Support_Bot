@@ -42,9 +42,7 @@ async def check_statuscraft(service: str) -> str:
     return f"All systems operational for '{service}'. No active incidents."
 
 
-async def search_indexed_kb(query: str) -> tuple[str, float]:
-    """Search indexed Knowledge Base and return (formatted_docs, top_similarity_score)."""
-    return "No matching troubleshooting articles found.", 0.30
+from src.rag.retriever import search_indexed_kb
 
 
 import os
@@ -294,9 +292,9 @@ async def ticket_executor_node(state: SupportAgentState, store: BaseStore) -> di
         
     }
 #FEW THINGS TO TAKE CARE OF:
-# 1. Add MCP calls for ticket management.
+# 1. Add MCP calls for ticket management.(DONE TO BE TESTED)
 # 2. Add RAG implementation.
 # 3. Offload tool call results (somewhere) to avoid context bloat 
-# 4. how to handle auth in MCP
+# 4. how to handle auth in MCP (DONE USING KEYCLOAK ISSUED TOKENS)
 # 5. Evals and observability 
 # 6. How to extend this system to accept images
