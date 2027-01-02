@@ -1,0 +1,18 @@
+[
+  {
+    "inputs": {
+      "question": "My Teams sign-in fails with error 0xCAA82EE7 saying server name not resolved. What should I do?"
+    },
+    "outputs": {
+      "answer": "Check internet access, open Command Prompt and run ipconfig /flushdns, and try another network before signing in. If it still fails, escalate to IT to check DNS, firewall, and proxy access to Microsoft 365 endpoints."
+    }
+  },
+  {
+    "inputs": {
+      "question": "My Outlook is not receiving emails and shows error code 0x80042108."
+    },
+    "outputs": {
+      "answer": "Outlook error 0x80042108 indicates Outlook cannot connect to the incoming POP3 mail server. Verify internet connectivity, check incoming mail server settings and port/SSL configuration, and temporarily test without VPN or firewall blocking."
+    }
+  }
+]

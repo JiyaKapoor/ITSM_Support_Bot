@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import math
 import os
 import re
 import threading
@@ -12,7 +11,7 @@ from typing import Any
 
 import psycopg
 from dotenv import load_dotenv
-from langchain_mistralai import MistralAIEmbeddings
+from langchain_google_genai import GoogleGenerativeAIEmbeddings
 from pgvector.psycopg import register_vector_async
 from rank_bm25 import BM25Okapi
 from sentence_transformers import CrossEncoder
@@ -31,7 +30,6 @@ class RetrievedChunk:
     """Candidate chunk with retrieval and rerank scores."""
 
     chunk_id: str
-    doc_path: str
     content: str
     rrf_score: float = 0.0
     calibrated_score: float = 0.0
@@ -40,15 +38,6 @@ class RetrievedChunk:
 def _tokenize(text: str) -> list[str]:
     """Tokenize text for BM25 scoring."""
     return _TOKEN_RE.findall(text.lower())
-
-
-def _sigmoid(logit: float) -> float:
-    """Map raw cross-encoder logit to [0.0, 1.0] without overflow."""
-    if logit >= 0:
-        z = math.exp(-logit)
-        return 1.0 / (1.0 + z)
-    z = math.exp(logit)
-    return z / (1.0 + z)
 
 
 def _get_reranker(model_name: str) -> CrossEncoder:
@@ -71,16 +60,17 @@ def _rerank_sync(
     pairs = [(query, c.content) for c in candidates]
     raw_scores = reranker.predict(pairs)
     for candidate, raw in zip(candidates, raw_scores, strict=True):
-        candidate.calibrated_score = _sigmoid(float(raw))
+        # CrossEncoder.predict() already applies Sigmoid for num_labels == 1
+        candidate.calibrated_score = max(0.0, min(1.0, float(raw)))
     candidates.sort(key=lambda c: c.calibrated_score, reverse=True)
     return candidates
 
 
 def _bm25_top_k(
     query: str,
-    corpus_rows: list[tuple[str, str, str]],
+    corpus_rows: list[tuple[str, str]],
     top_k: int,
-) -> list[tuple[str, str, str]]:
+) -> list[tuple[str, str]]:
     """Score all chunks with BM25Okapi and return the top-k matching rows."""
     if not corpus_rows:
         return []
@@ -88,7 +78,7 @@ def _bm25_top_k(
     if not query_tokens:
         return []
 
-    tokenized_corpus = [_tokenize(content) for _, _, content in corpus_rows]
+    tokenized_corpus = [_tokenize(content) for _, content in corpus_rows]
     bm25 = BM25Okapi(tokenized_corpus)
     scores = bm25.get_scores(query_tokens)
 
@@ -98,7 +88,6 @@ def _bm25_top_k(
         if score > 0.0
     ]
     if not scored:
-        # Handle tiny corpora (e.g. <= 2 chunks) where BM25 IDF can be 0
         q_set = set(query_tokens)
         scored = [
             (float(len(q_set & set(doc_tokens))), row)
@@ -118,14 +107,14 @@ async def _fetch_candidates(
 ) -> list[RetrievedChunk]:
     """Run dense pgvector + BM25 queries and merge via Reciprocal Rank Fusion."""
     dense_sql = """
-        SELECT id::text, doc_path, content
-        FROM kb_chunks
+        SELECT id::text, content
+        FROM kb_chunks_gemini
         ORDER BY embedding <=> %s::vector
         LIMIT %s
     """
     corpus_sql = """
-        SELECT id::text, doc_path, content
-        FROM kb_chunks
+        SELECT id::text, content
+        FROM kb_chunks_gemini
     """
 
     async with conn.cursor() as cur:
@@ -139,12 +128,11 @@ async def _fetch_candidates(
     by_id: dict[str, RetrievedChunk] = {}
 
     def _accumulate(rows: list[tuple[Any, ...]]) -> None:
-        for rank, (chunk_id, doc_path, content) in enumerate(rows, start=1):
+        for rank, (chunk_id, content) in enumerate(rows, start=1):
             chunk = by_id.get(chunk_id)
             if chunk is None:
                 chunk = RetrievedChunk(
                     chunk_id=chunk_id,
-                    doc_path=doc_path,
                     content=content,
                 )
                 by_id[chunk_id] = chunk
@@ -158,29 +146,32 @@ async def _fetch_candidates(
 
 
 def format_grounded_context(chunks: list[RetrievedChunk]) -> str:
-    """Format top reranked chunks with source path and calibrated score."""
+    """Format top reranked chunks with chunk ID and calibrated score."""
     blocks = [
-        f"[Source: {c.doc_path} | Confidence: {c.calibrated_score:.2f}]\n{c.content}"
+        f"[Chunk: {c.chunk_id} | Confidence: {c.calibrated_score:.2f}]\n{c.content}"
         for c in chunks
     ]
     return "\n\n".join(blocks)
 
 
-async def search_indexed_kb(
+async def retrieve_chunks(
     query: str,
     config: RAGConfig | None = None,
-) -> tuple[str, float]:
-    """Hybrid search (pgvector + BM25 + RRF) with cross-encoder reranking and score calibration."""
+) -> tuple[list[RetrievedChunk], float]:
+    """Run hybrid search (pgvector + BM25) + reranking and return (top_chunks, top_score)."""
     cfg = config or RAGConfig()
     clean_query = query.strip()
     if not clean_query:
-        return "No matching troubleshooting articles found.", 0.0
+        return [], 0.0
 
-    dsn = os.environ.get("ITSM_DB_DSN", "").strip()
+    dsn = (os.environ.get("RAG_DB_DSN") or os.environ.get("ITSM_DB_DSN") or "").strip()
     if not dsn:
-        raise ValueError("ITSM_DB_DSN must be set to query the knowledge base.")
+        raise ValueError("RAG_DB_DSN must be set to query the knowledge base.")
 
-    embedder = MistralAIEmbeddings(model=cfg.embedding_model)
+    embedder = GoogleGenerativeAIEmbeddings(
+        model=cfg.embedding_model,
+        output_dimensionality=cfg.embedding_dim,
+    )
     query_embedding = await embedder.aembed_query(clean_query)
 
     async with await psycopg.AsyncConnection.connect(dsn) as conn:
@@ -193,11 +184,37 @@ async def search_indexed_kb(
         )
 
     if not candidates:
-        return "No matching troubleshooting articles found.", 0.0
+        return [], 0.0
 
     reranked = await asyncio.to_thread(
         _rerank_sync, cfg.reranker_model, clean_query, candidates
     )
     top_chunks = reranked[: cfg.final_top_k]
-    top_score = top_chunks[0].calibrated_score
+    return top_chunks, top_chunks[0].calibrated_score
+
+
+async def search_indexed_kb(
+    query: str,
+    config: RAGConfig | None = None,
+) -> tuple[str, float]:
+    """Hybrid search (pgvector + BM25) with cross-encoder reranking."""
+    top_chunks, top_score = await retrieve_chunks(query, config=config)
+    if not top_chunks:
+        return "No matching troubleshooting articles found.", 0.0
     return format_grounded_context(top_chunks), top_score
+
+
+if __name__ == "__main__":
+    import selectors
+    import sys
+
+    query_text = " ".join(sys.argv[1:]).strip() or "Teams error 0xCAA82EE7"
+    if sys.platform == "win32":
+        context, score = asyncio.run(
+            search_indexed_kb(query_text),
+            loop_factory=lambda: asyncio.SelectorEventLoop(selectors.SelectSelector()),
+        )
+    else:
+        context, score = asyncio.run(search_indexed_kb(query_text))
+    print(f"Top confidence: {score:.4f}\n")
+    print(context)

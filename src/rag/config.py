@@ -12,8 +12,8 @@ class RAGConfig:
     """Centralized settings for the PostgreSQL + pgvector + BM25 Markdown RAG pipeline."""
 
     kb_dir: Path = Path(os.environ.get("RAG_KB_DIR", "kb"))
-    embedding_model: str = os.environ.get("RAG_EMBEDDING_MODEL", "mistral-embed")
-    embedding_dim: int = 1024
+    embedding_model: str = os.environ.get("RAG_EMBEDDING_MODEL", "models/gemini-embedding-001")
+    embedding_dim: int = 768
     embedding_batch_size: int = 64
 
     chunk_size_tokens: int = 600
